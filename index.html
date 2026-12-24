@@ -618,20 +618,68 @@
     // Votación: añade cinco estrellas a cada .card y guarda los votos en este navegador.
     // Las tarjetas nuevas reciben sus estrellas solas, sin tocar nada aquí.
     (function () {
+      // Dirección del script votos.gs, que apunta los votos en la hoja de Google de Marcel
+      var VOTES_URL = '';
       var STORAGE_KEY = 'votos-mama';
+      var PENDING_KEY = 'votos-mama-pendientes';
       var STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3L2.8 9.5l6.4-.9z"/></svg>';
 
-      function loadVotes() {
-        try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; }
+      function load(key) {
+        try { return JSON.parse(localStorage.getItem(key)) || {}; }
         catch (e) { return {}; }
       }
 
-      function saveVotes() {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(votes)); }
+      function save(key, value) {
+        try { localStorage.setItem(key, JSON.stringify(value)); }
         catch (e) { /* navegación privada: el voto dura hasta cerrar la página */ }
       }
 
-      var votes = loadVotes();
+      var votes = load(STORAGE_KEY);
+      // Votos que aún no han llegado a la hoja. Si falla la conexión, se reintentan más tarde.
+      var pending = load(PENDING_KEY);
+      var sending = false;
+
+      function sendPending() {
+        var ids = Object.keys(pending);
+        if (!VOTES_URL || sending || !ids.length) return;
+        sending = true;
+        var batch = ids.map(function (id) { return pending[id]; });
+        var sent = false;
+        // Como texto plano, porque Apps Script no admite la consulta previa (CORS) que exige JSON
+        fetch(VOTES_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ votos: batch }),
+          keepalive: true
+        })
+          .then(function (response) { return response.json(); })
+          .then(function (result) {
+            if (!result.ok) throw new Error(result.error);
+            sent = true;
+            ids.forEach(function (id, i) {
+              // Si ha cambiado la nota mientras se enviaba, sigue pendiente
+              if (pending[id] === batch[i]) delete pending[id];
+            });
+            save(PENDING_KEY, pending);
+          })
+          .catch(function (error) { console.warn('Votos sin enviar, se reintentará:', error); })
+          .then(function () {
+            sending = false;
+            if (sent) sendPending();
+          });
+      }
+
+      function setVote(id, name, vote) {
+        if (vote) votes[id] = vote;
+        else delete votes[id];
+        pending[id] = { enlace: id, canal: name, nota: vote };
+        save(STORAGE_KEY, votes);
+        save(PENDING_KEY, pending);
+        sendPending();
+      }
+
+      window.addEventListener('online', sendPending);
+      sendPending();
 
       document.querySelectorAll('.card').forEach(function (card, index) {
         // El enlace identifica la tarjeta aunque cambie su nombre o su posición
@@ -675,8 +723,7 @@
             clear.textContent = 'Quitar';
             clear.setAttribute('aria-label', 'Quitar tu nota de ' + name);
             clear.addEventListener('click', function () {
-              delete votes[id];
-              saveVotes();
+              setVote(id, name, 0);
               show();
               stars.querySelector('input').focus();
             });
@@ -685,8 +732,7 @@
         }
 
         stars.addEventListener('change', function (event) {
-          votes[id] = Number(event.target.value);
-          saveVotes();
+          setVote(id, name, Number(event.target.value));
           show();
         });
 
