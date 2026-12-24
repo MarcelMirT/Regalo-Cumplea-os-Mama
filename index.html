@@ -252,6 +252,122 @@
       color: var(--accent);
     }
 
+    /* ── VOTACIÓN ── */
+    /* El script del final envuelve cada .card en un .card-wrap y le añade las estrellas */
+    .card-wrap {
+      display: flex;
+      align-items: center;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    }
+
+    .card-wrap:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(28,25,23,0.08);
+      border-color: rgba(28,25,23,0.15);
+    }
+
+    .card-wrap .card {
+      flex: 1;
+      min-width: 0;
+      background: none;
+      border: none;
+    }
+
+    .card-wrap .card:hover {
+      transform: none;
+      box-shadow: none;
+    }
+
+    .rating {
+      flex-shrink: 0;
+      width: 206px;
+      margin: 10px 0;
+      padding: 0 16px;
+      border-left: 1px solid var(--border);
+      text-align: center;
+    }
+
+    .stars {
+      display: flex;
+      justify-content: center;
+    }
+
+    .star {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .star input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .star svg {
+      width: 24px;
+      height: 24px;
+      fill: transparent;
+      stroke: #A8A29A;
+      stroke-width: 1.5;
+      stroke-linejoin: round;
+      transition: fill 0.15s ease, stroke 0.15s ease;
+    }
+
+    .star.on svg {
+      fill: var(--accent);
+      stroke: var(--accent);
+    }
+
+    .star:focus-within {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+
+    .star:focus-within:not(:has(:focus-visible)) {
+      outline: none;
+    }
+
+    @media (hover: hover) {
+      .stars:hover .star svg {
+        fill: var(--accent-light);
+        stroke: var(--accent);
+      }
+
+      .stars .star:hover ~ .star svg {
+        fill: transparent;
+        stroke: #A8A29A;
+      }
+    }
+
+    .rating-note {
+      font-size: 12px;
+      line-height: 20px;
+      color: var(--ink2);
+    }
+
+    .rating-clear {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      padding: 0 4px;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
     /* ── FOOTER ── */
     .footer {
       text-align: center;
@@ -279,6 +395,24 @@
     }
 
     /* ── RESPONSIVE ── */
+    @media (max-width: 600px) {
+      .card-wrap { flex-direction: column; align-items: stretch; }
+      .rating {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: auto;
+        margin: 0 15px;
+        padding: 4px 0;
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+      .stars { order: 1; margin-right: -8px; }
+      .star { width: 38px; height: 44px; }
+      .rating-note { text-align: left; }
+      .rating-clear { display: block; padding: 4px 0; }
+    }
+
     @media (max-width: 480px) {
       .hero { padding: 60px 20px 48px; }
       .card { padding: 14px 15px; gap: 13px; }
@@ -479,6 +613,133 @@
   <!-- FOOTER -->
   <footer class="footer">
   </footer>
+
+  <script>
+    // Votación: añade cinco estrellas a cada .card y guarda los votos en este navegador.
+    // Las tarjetas nuevas reciben sus estrellas solas, sin tocar nada aquí.
+    (function () {
+      // Dirección del script votos.gs, que apunta los votos en la hoja de Google de Marcel
+      var VOTES_URL = 'https://script.google.com/macros/s/AKfycbwvHNRvfNhfUkFMwOUD090-EjfC_1ypyQBglyL_2Wp1lBIEAlz2iATEV5xImcTzGyza/exec';
+      var STORAGE_KEY = 'votos-mama';
+      var PENDING_KEY = 'votos-mama-pendientes';
+      var STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3L2.8 9.5l6.4-.9z"/></svg>';
+
+      function load(key) {
+        try { return JSON.parse(localStorage.getItem(key)) || {}; }
+        catch (e) { return {}; }
+      }
+
+      function save(key, value) {
+        try { localStorage.setItem(key, JSON.stringify(value)); }
+        catch (e) { /* navegación privada: el voto dura hasta cerrar la página */ }
+      }
+
+      var votes = load(STORAGE_KEY);
+      // Votos que aún no han llegado a la hoja. Si falla la conexión, se reintentan más tarde.
+      var pending = load(PENDING_KEY);
+      var sending = false;
+
+      function sendPending() {
+        var ids = Object.keys(pending);
+        if (!VOTES_URL || sending || !ids.length) return;
+        sending = true;
+        var batch = ids.map(function (id) { return pending[id]; });
+        var sent = false;
+        // Como texto plano, porque Apps Script no admite la consulta previa (CORS) que exige JSON
+        fetch(VOTES_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ votos: batch }),
+          keepalive: true
+        })
+          .then(function (response) { return response.json(); })
+          .then(function (result) {
+            if (!result.ok) throw new Error(result.error);
+            sent = true;
+            ids.forEach(function (id, i) {
+              // Si ha cambiado la nota mientras se enviaba, sigue pendiente
+              if (pending[id] === batch[i]) delete pending[id];
+            });
+            save(PENDING_KEY, pending);
+          })
+          .catch(function (error) { console.warn('Votos sin enviar, se reintentará:', error); })
+          .then(function () {
+            sending = false;
+            if (sent) sendPending();
+          });
+      }
+
+      function setVote(id, name, vote) {
+        if (vote) votes[id] = vote;
+        else delete votes[id];
+        pending[id] = { enlace: id, canal: name, nota: vote };
+        save(STORAGE_KEY, votes);
+        save(PENDING_KEY, pending);
+        sendPending();
+      }
+
+      window.addEventListener('online', sendPending);
+      sendPending();
+
+      document.querySelectorAll('.card').forEach(function (card, index) {
+        // El enlace identifica la tarjeta aunque cambie su nombre o su posición
+        var id = card.getAttribute('href').replace(/[?&]si=[^&]*/, '');
+        var name = card.querySelector('.card-name').textContent;
+
+        var wrap = document.createElement('div');
+        wrap.className = 'card-wrap';
+        card.replaceWith(wrap);
+
+        var rating = document.createElement('div');
+        rating.className = 'rating';
+        var stars = document.createElement('div');
+        stars.className = 'stars';
+        stars.setAttribute('role', 'radiogroup');
+        stars.setAttribute('aria-label', 'Tu nota para ' + name);
+        var note = document.createElement('div');
+        note.className = 'rating-note';
+        rating.append(stars, note);
+        wrap.append(card, rating);
+
+        for (var n = 1; n <= 5; n++) {
+          var star = document.createElement('label');
+          star.className = 'star';
+          star.innerHTML = '<input type="radio" name="voto-' + index + '" value="' + n + '" aria-label="' +
+            n + (n === 1 ? ' estrella' : ' estrellas') + '">' + STAR;
+          stars.append(star);
+        }
+
+        function show() {
+          var vote = votes[id] || 0;
+          stars.querySelectorAll('.star').forEach(function (star, i) {
+            star.classList.toggle('on', i < vote);
+            star.firstChild.checked = i + 1 === vote;
+          });
+          note.textContent = vote ? 'Tu nota: ' + vote + ' de 5 ' : '¿Te ha gustado?';
+          if (vote) {
+            var clear = document.createElement('button');
+            clear.type = 'button';
+            clear.className = 'rating-clear';
+            clear.textContent = 'Quitar';
+            clear.setAttribute('aria-label', 'Quitar tu nota de ' + name);
+            clear.addEventListener('click', function () {
+              setVote(id, name, 0);
+              show();
+              stars.querySelector('input').focus();
+            });
+            note.append(clear);
+          }
+        }
+
+        stars.addEventListener('change', function (event) {
+          setVote(id, name, Number(event.target.value));
+          show();
+        });
+
+        show();
+      });
+    })();
+  </script>
 
 </body>
 </html>
